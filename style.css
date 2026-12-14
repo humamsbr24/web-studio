@@ -1224,3 +1224,16 @@ body.edge #fwi{left:0;right:0;top:0;bottom:0}
 @media (prefers-reduced-motion:reduce){
   *{transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
+
+/* ---------- Markdown editor mode (soft wrap + per-line bidi) ---------- */
+.ed.md #hl,.ed.md #ta{
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  word-break:normal;
+  unicode-bidi:plaintext;
+  text-align:start;
+  scrollbar-width:none;
+}
+.ed.md #ta::-webkit-scrollbar{display:none}
+.ed.md #ln{display:none}
+.ed.md #hl,.ed.md #ta{padding-inline:16px}
