@@ -246,6 +246,7 @@ main{
   inset:0;
   display:none;
   flex-direction:column;
+  contain:layout style;
 }
 .v.on{display:flex}
 .scroll{
@@ -702,6 +703,8 @@ nav button#nRun .ni{
 }
 [dir=ltr] #empty{direction:ltr}
 .ed.has #empty{display:none}
+.ed.raw-ed #hl{display:none}
+.ed.raw-ed #ta{color:var(--fg);-webkit-text-fill-color:var(--fg)}
 
 pre i{font-style:normal}
 i.c{color:var(--c);font-style:italic}
@@ -873,12 +876,13 @@ body.edge #fwi{left:0;right:0;top:0;bottom:0}
   gap:4px;
   padding:5px;
   border-radius:28px;
-  background:rgba(13,16,24,.88);
-  -webkit-backdrop-filter:blur(24px) saturate(180%);
-  backdrop-filter:blur(24px) saturate(180%);
+  background:rgba(13,16,24,.9);
+  -webkit-backdrop-filter:blur(12px) saturate(160%);
+  backdrop-filter:blur(12px) saturate(160%);
   border:.5px solid rgba(255,255,255,.16);
   box-shadow:0 12px 32px rgba(0,0,0,.5);
   touch-action:none;
+  will-change:transform,opacity;
   transition:opacity .25s ease;
 }
 #dock.l{flex-direction:row-reverse}
