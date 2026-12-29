@@ -269,6 +269,7 @@ $('#plist').onclick=e=>{
   if(a==='open')openProject(p);
   else if(a==='run'){openProject(p);run()}
   else if(a==='more')sheet(p.name,[
+    {ic:'gear',l:'فحص المشروع',f:()=>studioInfo(p)},
     {ic:'download',l:t('exp'),f:()=>exportProj(p)},
     {ic:'edit',l:t('renameL'),f:async()=>{const n=await ask(t('projName'),p.name);if(n){p.name=n;await dbPut(p);renderProjects()}}},
     {ic:'trash',l:t('del'),danger:1,f:async()=>{if(!await sure())return;await dbDel(p.id);S.projects=S.projects.filter(x=>x!==p);if(S.cur===p)S.cur=null;renderProjects()}}
@@ -542,6 +543,7 @@ function mountFrame(html){
 }
 function run(){
   if(!needP())return;
+  if(window.guardRun&&!curMd(true)&&guardRun())return;
   saveNow();
   const f=F(),isH=p=>p&&/\.html?$/i.test(p)&&typeof f[p]==='string';
   const mp=curMd(true);
@@ -848,7 +850,7 @@ $('#fImp').onchange=async e=>{
     if(!Object.keys(files).length)throw 0;
     const p={id:uid(),name:f.name.replace(/\.zip$/i,''),files,updated:Date.now()};
     await dbPut(p);S.projects.push(p);renderProjects();toast(t('imported'));
-  }catch(_){toast(t('badZip'))}
+  }catch(x){toast((x&&x.message)||t('badZip'))}
 };
 
 /* ---------- Settings / i18n ---------- */
