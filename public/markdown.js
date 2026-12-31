@@ -54,8 +54,8 @@ const MD=(()=>{
     if(k==='yml')return h.replace(/(#.*)|("[^"\n]*"|'[^'\n]*')|^(\s*-?\s*)([\w.-]+)(?=\s*:)|\b(true|false|null|\d[\d.]*)\b/gm,(m,c,s,ind,key,n)=>c?`<i class="c">${c}</i>`:s?`<i class="s">${s}</i>`:key?`${ind}<i class="a">${key}</i>`:`<i class="n">${n}</i>`);
     if(k==='md')return h;
     const cm=(k==='py'||k==='sh'||k==='ps')?'(#.*)':'(\\/\\/.*|\\/\\*[\\s\\S]*?\\*\\/)';
-    const re=new RegExp(cm+'|("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`)|(?:^|(?<=[\\s(=;|&,{]))(--?[A-Za-z][\\w-]*)|\\b('+KW[k]+')\\b|\\b(\\d[\\w.]*)\\b|([A-Za-z_$][\\w$]*)(?=\\()','gm');
-    return h.replace(re,(m,c,s,fl,kw,n,f)=>c?`<i class="c">${c}</i>`:s?`<i class="s">${s}</i>`:fl?(m.replace(fl,`<i class="a">${fl}</i>`)):kw?`<i class="k">${kw}</i>`:n?`<i class="n">${n}</i>`:`<i class="f">${f}</i>`);
+    const re=new RegExp(cm+'|("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|`(?:\\\\.|[^`\\\\])*`)|(^|[\\s(=;|&,{])(--?[A-Za-z][\\w-]*)|\\b('+KW[k]+')\\b|\\b(\\d[\\w.]*)\\b|([A-Za-z_$][\\w$]*)(?=\\()','gm');
+    return h.replace(re,(m,c,s,pre,fl,kw,n,f)=>c?`<i class="c">${c}</i>`:s?`<i class="s">${s}</i>`:fl?`${pre}<i class="a">${fl}</i>`:kw?`<i class="k">${kw}</i>`:n?`<i class="n">${n}</i>`:`<i class="f">${f}</i>`);
   }
 
   /* ---------- Inline parser ---------- */
@@ -602,7 +602,7 @@ document.querySelector('[data-ex=print]').onclick=()=>{document.body.classList.r
     // inline markdown → runs
     function inl(text,base,rtl){
       base=base||{};const out=[];
-      const re=/(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"،؛])|\*\*\*([\s\S]+?)\*\*\*|\*\*([\s\S]+?)\*\*|~~([\s\S]+?)~~|\*([^*\n]+?)\*|(?:^|(?<=[\s(]))_([^_\n]+?)_(?=[\s).,;:!?]|$)|!\[([^\]]*)\]\([^)]*\)/g;
+      const re=/(`+)([\s\S]*?[^`])\1(?!`)|\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"،؛])|\*\*\*([\s\S]+?)\*\*\*|\*\*([\s\S]+?)\*\*|~~([\s\S]+?)~~|\*([^*\n]+?)\*|(^|[\s(])_([^_\n]+?)_(?=[\s).,;:!?]|$)|!\[([^\]]*)\]\([^)]*\)/g;
       let last=0,m;
       const plain=t=>{if(t)out.push(run(t.replace(/\\([\\`*_{}\[\]()#+\-.!|~<>$])/g,'$1').replace(/<br\s*\/?>/gi,'\n'),Object.assign({rtl},base))) };
       while((m=re.exec(text))){
@@ -614,8 +614,8 @@ document.querySelector('[data-ex=print]').onclick=()=>{document.body.classList.r
         else if(m[7]!==undefined)out.push(...inl(m[7],Object.assign({},base,{b:true}),rtl));
         else if(m[8]!==undefined)out.push(...inl(m[8],Object.assign({},base,{s:true}),rtl));
         else if(m[9]!==undefined)out.push(...inl(m[9],Object.assign({},base,{i:true}),rtl));
-        else if(m[10]!==undefined)out.push(...inl(m[10],Object.assign({},base,{i:true}),rtl));
-        else if(m[11]!==undefined)plain(m[11]?'['+m[11]+']':'');
+        else if(m[11]!==undefined){if(m[10])out.push(run(m[10],Object.assign({rtl},base)));out.push(...inl(m[11],Object.assign({},base,{i:true}),rtl))}
+        else if(m[12]!==undefined)plain(m[12]?'['+m[12]+']':'');
       }
       plain(text.slice(last));return out;
     }

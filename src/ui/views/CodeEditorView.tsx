@@ -74,7 +74,13 @@ export const CodeEditorView: React.FC<CodeEditorViewProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const [fontSize, setFontSize] = useState<number>(() => Number(localStorage.getItem('wsEditorFs')) || 14);
+  const [fontSize, setFontSize] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem('wsEditorFs')) || 14;
+    } catch {
+      return 14;
+    }
+  });
 
   const onChangeRef = useRef(onChangeContent);
   onChangeRef.current = onChangeContent;
@@ -131,7 +137,11 @@ export const CodeEditorView: React.FC<CodeEditorViewProps> = ({
   const adjustFont = (delta: number) => {
     setFontSize((prev) => {
       const next = Math.max(11, Math.min(24, prev + delta));
-      localStorage.setItem('wsEditorFs', String(next));
+      try {
+        window.localStorage.setItem('wsEditorFs', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
       return next;
     });
   };

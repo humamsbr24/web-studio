@@ -47,9 +47,25 @@ const SettingsView = lazy(() =>
   import('./ui/views/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 
+function safeGetStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage restrictions (e.g. Safari Private Browsing)
+  }
+}
+
 export const App: React.FC = () => {
-  const [lang, setLang] = useState<Language>(() => (localStorage.getItem('wsLang') as Language) || 'ar');
-  const [theme, setTheme] = useState<ThemeMode>(() => (localStorage.getItem('wsTheme') as ThemeMode) || 'dark');
+  const [lang, setLang] = useState<Language>(() => (safeGetStorage('wsLang') as Language) || 'ar');
+  const [theme, setTheme] = useState<ThemeMode>(() => (safeGetStorage('wsTheme') as ThemeMode) || 'dark');
   const [section, setSection] = useState<SectionId>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -70,38 +86,47 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    localStorage.setItem('wsLang', lang);
+    safeSetStorage('wsLang', lang);
   }, [lang]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('wsTheme', theme);
+    safeSetStorage('wsTheme', theme);
   }, [theme]);
 
   const refreshWorkspace = useCallback(async () => {
-    const [projs, rec, fav, stats] = await Promise.all([
-      StorageEngine.listProjects(),
-      StorageEngine.listRecent(),
-      StorageEngine.listFavorites(),
-      StorageEngine.getStorageStats(getPlatformKind())
-    ]);
-    setProjects(projs);
-    setRecentItems(rec);
-    setFavorites(fav);
-    setStorageStats(stats);
-    return projs;
+    try {
+      const [projs, rec, fav, stats] = await Promise.all([
+        StorageEngine.listProjects(),
+        StorageEngine.listRecent(),
+        StorageEngine.listFavorites(),
+        StorageEngine.getStorageStats(getPlatformKind())
+      ]);
+      setProjects(projs);
+      setRecentItems(rec);
+      setFavorites(fav);
+      setStorageStats(stats);
+      return projs;
+    } catch (err) {
+      console.error('Failed to refresh workspace storage:', err);
+      return [];
+    }
   }, []);
 
   useEffect(() => {
     (async () => {
-      await StorageEngine.migrateLegacyProjectsIfNeeded();
-      let projs = await refreshWorkspace();
-      if (projs.length === 0) {
-        const created = await StorageEngine.createProject('My First Project', getStarterProjectFiles());
-        projs = await refreshWorkspace();
-        setActiveProject(created);
-      } else {
-        setActiveProject(projs[0]);
+      try {
+        await StorageEngine.migrateLegacyProjectsIfNeeded();
+        let projs = await refreshWorkspace();
+        if (projs.length === 0) {
+          const created = await StorageEngine.createProject('My First Project', getStarterProjectFiles());
+          projs = await refreshWorkspace();
+          setActiveProject(created);
+        } else {
+          setActiveProject(projs[0]);
+        }
+      } catch (err) {
+        console.error('Workspace initialization failed:', err);
       }
     })();
   }, [refreshWorkspace]);

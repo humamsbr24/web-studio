@@ -15,7 +15,7 @@ let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 function getSqlJs(): Promise<SqlJsStatic> {
   if (!sqlJsPromise) {
     sqlJsPromise = initSqlJs({
-      locateFile: (file) => `./wasm/${file}`
+      locateFile: (file) => `${import.meta.env.BASE_URL}wasm/${file}`
     });
   }
   return sqlJsPromise;
