@@ -1,8 +1,9 @@
 import React from 'react';
-import { Download, Globe, HardDrive, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Download, Globe, HardDrive, Moon, ShieldCheck, Sun, Upload } from 'lucide-react';
 import { formatBytes } from '../../platform/PlatformAdapter';
 import { tr } from '../../services/i18n';
 import type { Language, StorageStats, ThemeMode } from '../../types/studio';
+import { PWAInstallButton } from '../components/PWAHelpers';
 
 interface SettingsViewProps {
   lang: Language;
@@ -12,6 +13,7 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   onRequestPersist: () => void;
   onExportBackup: () => void;
+  onRestoreBackup: (file: File) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -21,12 +23,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleLang,
   onToggleTheme,
   onRequestPersist,
-  onExportBackup
+  onExportBackup,
+  onRestoreBackup
 }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 820, margin: '0 auto' }}>
       <section className="ws-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <strong style={{ fontSize: 16 }}>{tr(lang, 'settings')}</strong>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <strong style={{ fontSize: 16 }}>{tr(lang, 'settings')}</strong>
+          <PWAInstallButton lang={lang} />
+        </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -48,7 +54,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <HardDrive size={18} color="var(--primary)" />
             <div>
@@ -64,7 +70,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div>{tr(lang, 'backupAll')}</div>
             <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
@@ -75,6 +81,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <Download size={15} />
             {tr(lang, 'backupAll')}
           </button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div>{lang === 'ar' ? 'استعادة نسخة احتياطية (ZIP)' : 'Restore Backup (ZIP)'}</div>
+            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {lang === 'ar' ? 'استيراد واستعادة المشاريع من أرشيف النسخ الاحتياطي' : 'Import and restore projects from a backup ZIP archive'}
+            </div>
+          </div>
+          <label className="ws-btn secondary" style={{ cursor: 'pointer' }}>
+            <Upload size={15} />
+            {lang === 'ar' ? 'استعادة ZIP' : 'Restore ZIP'}
+            <input
+              type="file"
+              accept=".zip"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onRestoreBackup(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
         </div>
       </section>
     </div>

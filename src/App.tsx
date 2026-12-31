@@ -1,8 +1,14 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { buildZipBlob, exportProjectAsZip, safeUnzip } from './io/ArchiveEngine';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Star, Trash2, X } from 'lucide-react';
+import { buildZipBlob, exportProjectAsZip, safeUnzipAsync } from './io/ArchiveEngine';
 import { formatBytes, getPlatformKind, saveBlobToDevice } from './platform/PlatformAdapter';
 import { isTextExtension, safeFileName, sanitizeRelativePath } from './security/SecurityLayer';
-import { getStarterProjectFiles } from './services/ProjectTemplates';
+import {
+  PROJECT_TEMPLATES,
+  getStarterProjectFiles,
+  getTemplateTitle,
+  type ProjectTemplate
+} from './services/ProjectTemplates';
 import { tr } from './services/i18n';
 import { StorageEngine } from './storage/StorageEngine';
 import type {
@@ -16,6 +22,9 @@ import type {
   VirtualFileEntry
 } from './types/studio';
 import { AppShell } from './ui/components/AppShell';
+import { CommandPalette } from './ui/components/CommandPalette';
+import { DialogProvider, useDialog } from './ui/components/DialogProvider';
+import { OfflineIndicator, PWAUpdateBanner } from './ui/components/PWAHelpers';
 import { DashboardView } from './ui/views/DashboardView';
 import { FileManagerView } from './ui/views/FileManagerView';
 
@@ -63,11 +72,21 @@ function safeSetStorage(key: string, value: string): void {
   }
 }
 
-export const App: React.FC = () => {
-  const [lang, setLang] = useState<Language>(() => (safeGetStorage('wsLang') as Language) || 'ar');
-  const [theme, setTheme] = useState<ThemeMode>(() => (safeGetStorage('wsTheme') as ThemeMode) || 'dark');
+interface AppInnerProps {
+  lang: Language;
+  setLang: React.Dispatch<React.SetStateAction<Language>>;
+  theme: ThemeMode;
+  setTheme: React.Dispatch<React.SetStateAction<ThemeMode>>;
+}
+
+const AppInner: React.FC<AppInnerProps> = ({ lang, setLang, theme, setTheme }) => {
+  const { toast, promptDialog, alertDialog } = useDialog();
+
   const [section, setSection] = useState<SectionId>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectMeta | null>(null);
@@ -83,16 +102,18 @@ export const App: React.FC = () => {
   const saveTimerRef = useRef<number | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-    safeSetStorage('wsLang', lang);
-  }, [lang]);
+  const favoriteIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    safeSetStorage('wsTheme', theme);
-  }, [theme]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     try {
@@ -106,60 +127,77 @@ export const App: React.FC = () => {
       setRecentItems(rec);
       setFavorites(fav);
       setStorageStats(stats);
+      setStorageError(null);
       return projs;
     } catch (err) {
-      console.error('Failed to refresh workspace storage:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      setStorageError(msg);
       return [];
     }
   }, []);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        await StorageEngine.migrateLegacyProjectsIfNeeded();
-        let projs = await refreshWorkspace();
-        if (projs.length === 0) {
-          const created = await StorageEngine.createProject('My First Project', getStarterProjectFiles());
-          projs = await refreshWorkspace();
-          setActiveProject(created);
-        } else {
-          setActiveProject(projs[0]);
-        }
-      } catch (err) {
-        console.error('Workspace initialization failed:', err);
+  const initializeWorkspace = useCallback(async () => {
+    try {
+      await StorageEngine.migrateLegacyProjectsIfNeeded();
+      let projs = await refreshWorkspace();
+      if (projs.length === 0) {
+        const created = await StorageEngine.createProject('My First Project', getStarterProjectFiles());
+        projs = await refreshWorkspace();
+        setActiveProject(created);
+      } else {
+        setActiveProject((cur) => cur || projs[0]);
       }
-    })();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStorageError(msg);
+    }
   }, [refreshWorkspace]);
+
+  useEffect(() => {
+    initializeWorkspace();
+  }, [initializeWorkspace]);
 
   const loadProjectEntries = useCallback(async (proj: ProjectMeta | null) => {
     if (!proj) {
       setEntries([]);
       return;
     }
-    const list = await StorageEngine.listFiles(proj.id);
-    setEntries(list);
-  }, []);
+    try {
+      const list = await StorageEngine.listFiles(proj.id);
+      setEntries(list);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  }, [toast]);
 
   useEffect(() => {
     loadProjectEntries(activeProject);
   }, [activeProject, loadProjectEntries]);
 
   const openFileInEditor = async (proj: ProjectMeta, path: string) => {
-    const txt = await StorageEngine.readFileText(proj.id, path);
-    if (txt === null) return;
-    setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
-    setActiveTab(path);
-    setEditorContent(txt);
-    setSection('editor');
-    await StorageEngine.addRecent({
-      id: `file:${proj.id}:${path}`,
-      kind: 'file',
-      name: path.split('/').pop() || path,
-      path,
-      projectId: proj.id,
-      openedAt: Date.now()
-    });
-    refreshWorkspace();
+    try {
+      const txt = await StorageEngine.readFileText(proj.id, path);
+      if (txt === null) {
+        toast(lang === 'ar' ? 'تعذر العثور على الملف' : 'File not found', 'error');
+        return;
+      }
+      setActiveProject(proj);
+      setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
+      setActiveTab(path);
+      setEditorContent(txt);
+      setSection('editor');
+      await StorageEngine.addRecent({
+        id: `file:${proj.id}:${path}`,
+        kind: 'file',
+        name: path.split('/').pop() || path,
+        path,
+        projectId: proj.id,
+        openedAt: Date.now()
+      });
+      refreshWorkspace();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
   };
 
   const handleOpenProject = async (proj: ProjectMeta) => {
@@ -167,49 +205,179 @@ export const App: React.FC = () => {
     setOpenTabs([]);
     setActiveTab(null);
     setSection('files');
-    await StorageEngine.addRecent({
-      id: `proj:${proj.id}`,
-      kind: 'project',
-      name: proj.name,
-      projectId: proj.id,
-      openedAt: Date.now()
-    });
-    refreshWorkspace();
+    try {
+      await StorageEngine.addRecent({
+        id: `proj:${proj.id}`,
+        kind: 'project',
+        name: proj.name,
+        projectId: proj.id,
+        openedAt: Date.now()
+      });
+      refreshWorkspace();
+    } catch {
+      // non-fatal
+    }
   };
 
-  const handleCreateProject = async () => {
-    const name = window.prompt(tr(lang, 'projectNamePrompt'), `Project ${projects.length + 1}`);
+  const handleCreateFromTemplate = async (template: ProjectTemplate) => {
+    setTemplateModalOpen(false);
+    const defaultName = `${getTemplateTitle(template, lang)}`;
+    const name = await promptDialog(tr(lang, 'projectNamePrompt'), defaultName, `Project ${projects.length + 1}`);
     if (!name) return;
-    const created = await StorageEngine.createProject(name.trim(), getStarterProjectFiles());
-    await refreshWorkspace();
-    await handleOpenProject(created);
+    try {
+      const created = await StorageEngine.createProject(name.trim(), template.files());
+      await refreshWorkspace();
+      await handleOpenProject(created);
+      toast(lang === 'ar' ? 'تم إنشاء المشروع بنجاح' : 'Project created', 'success');
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleToggleFavoriteProject = async (proj: ProjectMeta) => {
+    try {
+      const added = await StorageEngine.toggleFavorite({
+        id: `proj:${proj.id}`,
+        kind: 'project',
+        name: proj.name,
+        projectId: proj.id,
+        addedAt: Date.now()
+      });
+      await refreshWorkspace();
+      toast(
+        added
+          ? lang === 'ar' ? 'أُضيف للمفضلة' : 'Added to favorites'
+          : lang === 'ar' ? 'أُزيل من المفضلة' : 'Removed from favorites',
+        'info'
+      );
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleToggleFavoriteFile = async (entry: VirtualFileEntry) => {
+    if (!activeProject) return;
+    try {
+      const added = await StorageEngine.toggleFavorite({
+        id: `file:${activeProject.id}:${entry.path}`,
+        kind: 'file',
+        name: entry.name,
+        path: entry.path,
+        projectId: activeProject.id,
+        addedAt: Date.now()
+      });
+      await refreshWorkspace();
+      toast(
+        added
+          ? lang === 'ar' ? 'أُضيف الملف للمفضلة' : 'File starred'
+          : lang === 'ar' ? 'أُزيل الملف من المفضلة' : 'File unstarred',
+        'info'
+      );
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleOpenRecent = async (item: RecentItem) => {
+    if (item.kind === 'database') {
+      setSection('database');
+      return;
+    }
+    const targetProj = projects.find((p) => p.id === item.projectId);
+    if (!targetProj) {
+      toast(lang === 'ar' ? 'المشروع لم يعد موجوداً' : 'Project no longer exists', 'error');
+      return;
+    }
+    if (item.kind === 'file' && item.path) {
+      await openFileInEditor(targetProj, item.path);
+    } else {
+      await handleOpenProject(targetProj);
+    }
+  };
+
+  const handleOpenFavorite = async (item: FavoriteItem) => {
+    const targetProj = projects.find((p) => p.id === item.projectId);
+    if (!targetProj) {
+      toast(lang === 'ar' ? 'المشروع لم يعد موجوداً' : 'Project no longer exists', 'error');
+      return;
+    }
+    if (item.kind === 'file' && item.path) {
+      await openFileInEditor(targetProj, item.path);
+    } else {
+      await handleOpenProject(targetProj);
+    }
   };
 
   const handleImportFiles = async (files: FileList) => {
-    for (const file of Array.from(files)) {
-      if (/\.zip$/i.test(file.name)) {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        const unpacked = safeUnzip(buf);
-        const created = await StorageEngine.createProject(file.name.replace(/\.zip$/i, '') || 'Imported ZIP', unpacked);
-        await refreshWorkspace();
-        await handleOpenProject(created);
-      } else {
-        const target = activeProject || (await StorageEngine.createProject(file.name.replace(/\.[^.]+$/, '') || 'Imported'));
-        const content = isTextExtension(file.name) ? await file.text() : file;
-        await StorageEngine.writeFile(target.id, file.name, content);
-        await refreshWorkspace();
-        setActiveProject(target);
-        await loadProjectEntries(target);
-        setSection('files');
+    try {
+      for (const file of Array.from(files)) {
+        if (/\.zip$/i.test(file.name)) {
+          const buf = new Uint8Array(await file.arrayBuffer());
+          const unpacked = await safeUnzipAsync(buf);
+          const created = await StorageEngine.createProject(file.name.replace(/\.zip$/i, '') || 'Imported ZIP', unpacked);
+          await refreshWorkspace();
+          await handleOpenProject(created);
+          toast(lang === 'ar' ? `تم استيراد ${file.name}` : `Imported ${file.name}`, 'success');
+        } else {
+          const target = activeProject || (await StorageEngine.createProject(file.name.replace(/\.[^.]+$/, '') || 'Imported'));
+          const content = isTextExtension(file.name) ? await file.text() : file;
+          await StorageEngine.writeFile(target.id, file.name, content);
+          await refreshWorkspace();
+          setActiveProject(target);
+          await loadProjectEntries(target);
+          setSection('files');
+          toast(lang === 'ar' ? `تم استيراد ${file.name}` : `Imported ${file.name}`, 'success');
+        }
       }
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleRestoreBackup = async (file: File) => {
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const unpacked = await safeUnzipAsync(buf);
+      const grouped = new Map<string, Record<string, Uint8Array | string>>();
+
+      for (const [fullPath, data] of Object.entries(unpacked)) {
+        const slash = fullPath.indexOf('/');
+        if (slash <= 0) {
+          const fallback = grouped.get('Restored Backup') || {};
+          fallback[fullPath] = data;
+          grouped.set('Restored Backup', fallback);
+        } else {
+          const projName = fullPath.slice(0, slash);
+          const relPath = fullPath.slice(slash + 1);
+          const bucket = grouped.get(projName) || {};
+          bucket[relPath] = data;
+          grouped.set(projName, bucket);
+        }
+      }
+
+      let restored = 0;
+      for (const [projName, filesMap] of grouped.entries()) {
+        await StorageEngine.createProject(projName, filesMap);
+        restored++;
+      }
+      await refreshWorkspace();
+      toast(
+        lang === 'ar'
+          ? `تمت استعادة ${restored} مشروع من النسخة الاحتياطية`
+          : `Restored ${restored} project(s) from backup`,
+        'success'
+      );
+    } catch (err) {
+      toast((err as Error).message, 'error');
     }
   };
 
   const handleOpenLocalFolder = async () => {
     if (!('showDirectoryPicker' in window)) {
-      window.alert(
+      await alertDialog(
+        tr(lang, 'openFolder'),
         lang === 'ar'
-          ? 'متصفحك الحالي لا يدعم فتح المجلدات مباشرة — استخدم استيراد الملفات أو ZIP.'
+          ? 'متصفحك الحالي لا يدعم فتح المجلدات مباشرة — استخدم استيراد الملفات أو ملف ZIP.'
           : 'Your browser does not support direct folder picking — use Import Files or ZIP.'
       );
       return;
@@ -233,6 +401,7 @@ export const App: React.FC = () => {
       await walk(dirHandle);
       await refreshWorkspace();
       await handleOpenProject(proj);
+      toast(lang === 'ar' ? 'تم استيراد المجلد المحلي' : 'Local folder imported', 'success');
     } catch {
       // user cancelled
     }
@@ -244,10 +413,15 @@ export const App: React.FC = () => {
     setSaveStatus('saving');
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(async () => {
-      await StorageEngine.writeFile(activeProject.id, path, value);
-      setSaveStatus('saved');
-      loadProjectEntries(activeProject);
-      refreshWorkspace();
+      try {
+        await StorageEngine.writeFile(activeProject.id, path, value);
+        setSaveStatus('saved');
+        loadProjectEntries(activeProject);
+        refreshWorkspace();
+      } catch (err) {
+        setStorageError((err as Error).message);
+        toast(lang === 'ar' ? 'فشل حفظ الملف محلياً' : 'Failed to save locally', 'error');
+      }
     }, 450);
   };
 
@@ -279,7 +453,32 @@ export const App: React.FC = () => {
         onSearchChange={setSearchQuery}
         storagePercent={usagePct}
         storageLabel={storageLabel}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
       >
+        {storageError && (
+          <div
+            className="ws-card"
+            style={{
+              marginBottom: 12,
+              borderColor: 'var(--danger)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '10px 14px',
+              fontSize: 13
+            }}
+          >
+            <span style={{ color: 'var(--danger)' }}>
+              {lang === 'ar' ? `تنبيه التخزين المحلي: ${storageError}` : `Local storage error: ${storageError}`}
+            </span>
+            <button type="button" className="ws-btn" style={{ height: 30 }} onClick={initializeWorkspace}>
+              <RefreshCw size={13} />
+              {lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}
+            </button>
+          </div>
+        )}
+
         <Suspense
           fallback={
             <div className="ws-card" style={{ textAlign: 'center', padding: 32, color: 'var(--fg-muted)' }}>
@@ -295,7 +494,7 @@ export const App: React.FC = () => {
               favorites={favorites}
               storageStats={storageStats}
               searchQuery={searchQuery}
-              onCreateProject={handleCreateProject}
+              onCreateProject={() => setTemplateModalOpen(true)}
               onImportFiles={() => importInputRef.current?.click()}
               onOpenLocalFolder={handleOpenLocalFolder}
               onOpenDatabase={() => setSection('database')}
@@ -304,6 +503,9 @@ export const App: React.FC = () => {
                 setActiveProject(p);
                 setSection('runtime');
               }}
+              onToggleFavoriteProject={handleToggleFavoriteProject}
+              onOpenRecent={handleOpenRecent}
+              onOpenFavorite={handleOpenFavorite}
               onNavigate={setSection}
             />
           )}
@@ -314,6 +516,8 @@ export const App: React.FC = () => {
               project={activeProject}
               entries={entries}
               searchQuery={searchQuery}
+              favoriteIds={favoriteIds}
+              onToggleFavoriteFile={handleToggleFavoriteFile}
               onOpenFile={(entry) => {
                 if (!activeProject) return;
                 if (isTextExtension(entry.path)) {
@@ -339,7 +543,7 @@ export const App: React.FC = () => {
               }}
               onRenameEntry={async (entry) => {
                 if (!activeProject) return;
-                const nextName = window.prompt(tr(lang, 'renamePrompt'), entry.path);
+                const nextName = await promptDialog(tr(lang, 'renamePrompt'), entry.path);
                 if (!nextName || nextName === entry.path) return;
                 const clean = sanitizeRelativePath(nextName);
                 const blob = await StorageEngine.readFileBlob(activeProject.id, entry.path);
@@ -347,6 +551,7 @@ export const App: React.FC = () => {
                   await StorageEngine.writeFile(activeProject.id, clean, blob);
                   await StorageEngine.deleteFile(activeProject.id, entry.path);
                   await loadProjectEntries(activeProject);
+                  toast(lang === 'ar' ? 'تمت إعادة التسمية' : 'Renamed', 'success');
                 }
               }}
               onDeleteEntries={async (paths) => {
@@ -356,6 +561,7 @@ export const App: React.FC = () => {
                 }
                 await loadProjectEntries(activeProject);
                 await refreshWorkspace();
+                toast(lang === 'ar' ? 'تم الحذف' : 'Deleted', 'info');
               }}
               onCopyEntry={async (entry) => {
                 if (!activeProject) return;
@@ -363,6 +569,7 @@ export const App: React.FC = () => {
                 if (blob) {
                   await StorageEngine.writeFile(activeProject.id, `copy_${entry.path}`, blob);
                   await loadProjectEntries(activeProject);
+                  toast(lang === 'ar' ? 'تم النسخ' : 'Copied', 'success');
                 }
               }}
               onUploadFiles={async (files, targetDir) => {
@@ -373,6 +580,7 @@ export const App: React.FC = () => {
                 }
                 await loadProjectEntries(activeProject);
                 await refreshWorkspace();
+                toast(lang === 'ar' ? 'تم رفع الملفات' : 'Files uploaded', 'success');
               }}
               onExportZip={async () => {
                 if (!activeProject) return;
@@ -456,22 +664,27 @@ export const App: React.FC = () => {
                 <div style={{ color: 'var(--fg-muted)', fontSize: 13 }}>{tr(lang, 'noRecent')}</div>
               ) : (
                 recentItems.map((r) => (
-                  <div
+                  <button
                     key={r.id}
+                    type="button"
+                    onClick={() => handleOpenRecent(r)}
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
+                      alignItems: 'center',
                       padding: '10px 12px',
                       borderRadius: 10,
                       background: 'var(--bg-elevated)',
-                      border: '1px solid var(--border)'
+                      border: '1px solid var(--border)',
+                      cursor: 'pointer',
+                      textAlign: 'start'
                     }}
                   >
                     <strong>{r.name}</strong>
                     <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
                       {r.kind} · {new Date(r.openedAt).toLocaleString(lang)}
                     </span>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
@@ -479,13 +692,47 @@ export const App: React.FC = () => {
 
           {section === 'favorites' && (
             <div className="ws-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 15 }}>{tr(lang, 'favorites')}</strong>
+              <strong style={{ fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Star size={16} color="var(--warning)" />
+                {tr(lang, 'favorites')}
+              </strong>
               {favorites.length === 0 ? (
                 <div style={{ color: 'var(--fg-muted)', fontSize: 13 }}>{tr(lang, 'noFavorites')}</div>
               ) : (
                 favorites.map((f) => (
-                  <div key={f.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg-elevated)' }}>
-                    {f.name}
+                  <div
+                    key={f.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      background: 'var(--bg-elevated)',
+                      border: '1px solid var(--border)',
+                      gap: 10
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleOpenFavorite(f)}
+                      style={{ flex: 1, border: 0, background: 'transparent', textAlign: 'start', cursor: 'pointer', padding: 0 }}
+                    >
+                      <strong>{f.name}</strong>
+                      <div style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>{f.path || f.kind}</div>
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-icon-btn"
+                      style={{ width: 30, height: 30, color: 'var(--danger)' }}
+                      onClick={async () => {
+                        await StorageEngine.toggleFavorite(f);
+                        await refreshWorkspace();
+                      }}
+                      title={tr(lang, 'delete')}
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
                 ))
               )}
@@ -500,8 +747,14 @@ export const App: React.FC = () => {
               onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
               onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               onRequestPersist={async () => {
-                await StorageEngine.requestPersistence();
-                refreshWorkspace();
+                const ok = await StorageEngine.requestPersistence();
+                await refreshWorkspace();
+                toast(
+                  ok
+                    ? lang === 'ar' ? 'تم تفعيل التخزين الدائم' : 'Persistent storage enabled'
+                    : lang === 'ar' ? 'المتصفح لم يمنح التخزين الدائم' : 'Persistence not granted',
+                  ok ? 'success' : 'info'
+                );
               }}
               onExportBackup={async () => {
                 const bundle: Record<string, Uint8Array | string> = {};
@@ -512,11 +765,117 @@ export const App: React.FC = () => {
                   }
                 }
                 await saveBlobToDevice(buildZipBlob(bundle), `web-studio-backup-${Date.now()}.zip`);
+                toast(lang === 'ar' ? 'تم تصدير النسخة الاحتياطية' : 'Backup exported', 'success');
               }}
+              onRestoreBackup={handleRestoreBackup}
             />
           )}
         </Suspense>
       </AppShell>
+
+      {/* Template Picker Modal */}
+      {templateModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 130,
+            background: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16
+          }}
+          onClick={() => setTemplateModalOpen(false)}
+        >
+          <div
+            className="ws-card"
+            style={{ width: '100%', maxWidth: 520, display: 'flex', flexDirection: 'column', gap: 12 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 16 }}>
+                {lang === 'ar' ? 'اختر قالب المشروع الجديد' : 'Choose a Project Template'}
+              </strong>
+              <button
+                type="button"
+                className="ws-icon-btn"
+                style={{ width: 30, height: 30 }}
+                onClick={() => setTemplateModalOpen(false)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+              {PROJECT_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => handleCreateFromTemplate(tpl)}
+                  style={{
+                    padding: 14,
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-elevated)',
+                    textAlign: 'start',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4
+                  }}
+                >
+                  <strong style={{ fontSize: 14, color: 'var(--primary)' }}>
+                    {getTemplateTitle(tpl, lang)}
+                  </strong>
+                  <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                    {lang === 'ar' ? tpl.descAr : tpl.descEn}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        lang={lang}
+        projects={projects}
+        entries={entries}
+        onNavigate={setSection}
+        onOpenProject={handleOpenProject}
+        onOpenFile={(path) => activeProject && openFileInEditor(activeProject, path)}
+        onCreateProject={() => setTemplateModalOpen(true)}
+        onImportFiles={() => importInputRef.current?.click()}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleLang={() => setLang((l) => (l === 'ar' ? 'en' : 'ar'))}
+      />
+
+      <PWAUpdateBanner lang={lang} />
+      <OfflineIndicator lang={lang} />
     </>
+  );
+};
+
+export const App: React.FC = () => {
+  const [lang, setLang] = useState<Language>(() => (safeGetStorage('wsLang') as Language) || 'ar');
+  const [theme, setTheme] = useState<ThemeMode>(() => (safeGetStorage('wsTheme') as ThemeMode) || 'dark');
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    safeSetStorage('wsLang', lang);
+  }, [lang]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    safeSetStorage('wsTheme', theme);
+  }, [theme]);
+
+  return (
+    <DialogProvider lang={lang}>
+      <AppInner lang={lang} setLang={setLang} theme={theme} setTheme={setTheme} />
+    </DialogProvider>
   );
 };

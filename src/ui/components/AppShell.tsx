@@ -3,6 +3,7 @@ import {
   Archive,
   Clock,
   Code2,
+  Command,
   Cpu,
   Database,
   FileSpreadsheet,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { Language, SectionId, ThemeMode } from '../../types/studio';
 import { tr } from '../../services/i18n';
+import { PWAInstallButton } from './PWAHelpers';
 
 interface AppShellProps {
   activeSection: SectionId;
@@ -33,6 +35,7 @@ interface AppShellProps {
   onSearchChange: (q: string) => void;
   storagePercent: number;
   storageLabel: string;
+  onOpenCommandPalette: () => void;
   children: React.ReactNode;
 }
 
@@ -63,6 +66,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSearchChange,
   storagePercent,
   storageLabel,
+  onOpenCommandPalette,
   children
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -148,6 +152,15 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="ws-topbar-actions">
+            <PWAInstallButton lang={lang} compact />
+            <button
+              type="button"
+              className="ws-icon-btn"
+              onClick={onOpenCommandPalette}
+              title={lang === 'ar' ? 'الأوامر السريعة (Ctrl+K)' : 'Command Palette (Ctrl+K)'}
+            >
+              <Command size={16} />
+            </button>
             <button type="button" className="ws-icon-btn" onClick={onToggleLang} title={tr(lang, 'language')}>
               <Globe size={17} />
             </button>

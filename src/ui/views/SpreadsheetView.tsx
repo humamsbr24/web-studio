@@ -79,16 +79,28 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ lang }) => {
     setRows(parsed.rows);
   };
 
-  const filteredRows = useMemo(() => {
+  const [scrollTop, setScrollTop] = useState(0);
+  const ROW_HEIGHT = 38;
+  const VIEWPORT_ROWS = 28;
+  const OVERSCAN = 8;
+
+  const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => Object.values(r).some((v) => v.toLowerCase().includes(q)));
+    const mapped = rows.map((data, index) => ({ data, index }));
+    if (!q) return mapped;
+    return mapped.filter(({ data }) => Object.values(data).some((v) => v.toLowerCase().includes(q)));
   }, [rows, search]);
 
-  const updateCell = (rowIdx: number, col: string, val: string) => {
+  const startIdx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+  const endIdx = Math.min(filteredEntries.length, startIdx + VIEWPORT_ROWS + OVERSCAN * 2);
+  const visibleEntries = filteredEntries.slice(startIdx, endIdx);
+  const topSpacer = startIdx * ROW_HEIGHT;
+  const bottomSpacer = Math.max(0, (filteredEntries.length - endIdx) * ROW_HEIGHT);
+
+  const updateCell = (origRowIdx: number, col: string, val: string) => {
     setRows((prev) => {
       const next = [...prev];
-      next[rowIdx] = { ...next[rowIdx], [col]: val };
+      next[origRowIdx] = { ...next[origRowIdx], [col]: val };
       return next;
     });
   };
@@ -129,7 +141,10 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ lang }) => {
               hidden
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) handleOpen(f);
+                if (f) {
+                  setScrollTop(0);
+                  handleOpen(f);
+                }
                 e.target.value = '';
               }}
             />
@@ -165,15 +180,21 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ lang }) => {
             <Search size={14} color="var(--fg-muted)" />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setScrollTop(0);
+              }}
               placeholder={lang === 'ar' ? 'بحث في الجدول...' : 'Search cells...'}
             />
           </div>
 
-          <div style={{ flex: 1, overflow: 'auto' }}>
+          <div
+            style={{ flex: 1, overflow: 'auto' }}
+            onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          >
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border)', background: 'var(--bg-elevated)' }}>
+              <thead style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--bg-elevated)' }}>
+                <tr style={{ borderBottom: '1px solid var(--border)' }}>
                   <th style={{ padding: '8px 10px', color: 'var(--fg-muted)' }}>#</th>
                   {columns.map((c) => (
                     <th key={c} style={{ padding: '8px 10px', textAlign: 'start', whiteSpace: 'nowrap' }}>
@@ -183,14 +204,19 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ lang }) => {
                 </tr>
               </thead>
               <tbody>
-                {filteredRows.slice(0, 500).map((r, rIdx) => (
-                  <tr key={rIdx} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '6px 10px', color: 'var(--fg-muted)' }}>{rIdx + 1}</td>
+                {topSpacer > 0 && (
+                  <tr style={{ height: topSpacer }}>
+                    <td colSpan={columns.length + 1} />
+                  </tr>
+                )}
+                {visibleEntries.map(({ data: r, index: origIdx }, offset) => (
+                  <tr key={origIdx} style={{ height: ROW_HEIGHT, borderBottom: '1px solid var(--border)' }}>
+                    <td style={{ padding: '4px 10px', color: 'var(--fg-muted)' }}>{startIdx + offset + 1}</td>
                     {columns.map((c) => (
-                      <td key={c} style={{ padding: 4 }}>
+                      <td key={c} style={{ padding: 2 }}>
                         <input
                           value={r[c] ?? ''}
-                          onChange={(e) => updateCell(rIdx, c, e.target.value)}
+                          onChange={(e) => updateCell(origIdx, c, e.target.value)}
                           style={{
                             width: '100%',
                             minWidth: 100,
@@ -204,11 +230,16 @@ export const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ lang }) => {
                     ))}
                   </tr>
                 ))}
+                {bottomSpacer > 0 && (
+                  <tr style={{ height: bottomSpacer }}>
+                    <td colSpan={columns.length + 1} />
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
           <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-            {filteredRows.length} {lang === 'ar' ? 'صف' : 'rows'} (showing up to 500)
+            {filteredEntries.length} {lang === 'ar' ? 'صف (تمرير افتراضي سريع)' : 'rows (virtualized)'}
           </div>
         </div>
       )}

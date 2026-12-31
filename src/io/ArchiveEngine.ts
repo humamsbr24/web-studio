@@ -79,3 +79,50 @@ export async function exportProjectAsZip(projectId: string): Promise<Blob> {
   const map = await StorageEngine.exportProjectMap(projectId);
   return buildZipBlob(map);
 }
+
+/**
+ * Off-main-thread ZIP unpacking using a dedicated Web Worker when available,
+ * falling back to synchronous safeUnzip in environments without Worker support.
+ */
+export async function safeUnzipAsync(
+  buffer: Uint8Array
+): Promise<Record<string, Uint8Array | string>> {
+  if (typeof Worker === 'undefined') {
+    return safeUnzip(buffer);
+  }
+  return new Promise((resolve, reject) => {
+    let worker: Worker | null = null;
+    const reqId = Date.now() + Math.random();
+    try {
+      worker = new Worker(new URL('../workers/archiveWorker.ts', import.meta.url), {
+        type: 'module'
+      });
+      const copy = buffer.slice().buffer;
+      worker.onmessage = (event: MessageEvent<{ id: number; ok: boolean; files?: Record<string, Uint8Array | string>; error?: string }>) => {
+        if (event.data?.id !== reqId) return;
+        worker?.terminate();
+        if (event.data.ok && event.data.files) {
+          resolve(event.data.files);
+        } else {
+          reject(new Error(event.data.error || 'Archive extraction failed'));
+        }
+      };
+      worker.onerror = () => {
+        worker?.terminate();
+        try {
+          resolve(safeUnzip(buffer));
+        } catch (err) {
+          reject(err);
+        }
+      };
+      worker.postMessage({ id: reqId, buffer: copy }, [copy]);
+    } catch {
+      worker?.terminate();
+      try {
+        resolve(safeUnzip(buffer));
+      } catch (err) {
+        reject(err);
+      }
+    }
+  });
+}

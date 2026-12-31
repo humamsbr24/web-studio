@@ -34,6 +34,9 @@ interface DashboardViewProps {
   onOpenDatabase: () => void;
   onOpenProject: (project: ProjectMeta) => void;
   onRunProject: (project: ProjectMeta) => void;
+  onToggleFavoriteProject: (project: ProjectMeta) => void;
+  onOpenRecent: (item: RecentItem) => void;
+  onOpenFavorite: (item: FavoriteItem) => void;
   onNavigate: (section: SectionId) => void;
 }
 
@@ -62,8 +65,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenDatabase,
   onOpenProject,
   onRunProject,
+  onToggleFavoriteProject,
+  onOpenRecent,
+  onOpenFavorite,
   onNavigate
 }) => {
+  const favIds = new Set(favorites.map((f) => f.id));
   const q = searchQuery.trim().toLowerCase();
   const filteredProjects = q ? projects.filter((p) => p.name.toLowerCase().includes(q)) : projects;
   const recentDatabases = recentItems.filter((r) => r.kind === 'database');
@@ -174,6 +181,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     className="ws-icon-btn"
+                    onClick={() => onToggleFavoriteProject(p)}
+                    title={tr(lang, 'favorites')}
+                    style={{ color: favIds.has(`proj:${p.id}`) ? 'var(--warning)' : 'var(--fg-muted)' }}
+                  >
+                    <Star size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="ws-icon-btn"
                     onClick={() => onRunProject(p)}
                     title={tr(lang, 'run')}
                     style={{ color: 'var(--primary)' }}
@@ -235,21 +251,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {[...recentDatabases, ...recentFiles].slice(0, 5).map((item) => (
-                <div
+                <button
                   key={item.id}
+                  type="button"
+                  onClick={() => onOpenRecent(item)}
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     padding: '8px 10px',
                     borderRadius: 8,
+                    border: '1px solid var(--border)',
                     background: 'var(--bg-elevated)',
-                    fontSize: 13
+                    fontSize: 13,
+                    cursor: 'pointer',
+                    textAlign: 'start'
                   }}
                 >
                   <span>{item.name}</span>
                   <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{item.kind}</span>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -259,8 +280,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Star size={14} color="var(--warning)" />
               {tr(lang, 'favorites')} ({favorites.length})
             </strong>
-            {favorites.length === 0 && (
+            {favorites.length === 0 ? (
               <div style={{ color: 'var(--fg-muted)', fontSize: 12.5 }}>{tr(lang, 'noFavorites')}</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {favorites.slice(0, 4).map((fav) => (
+                  <button
+                    key={fav.id}
+                    type="button"
+                    onClick={() => onOpenFavorite(fav)}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg-elevated)',
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                      textAlign: 'start'
+                    }}
+                  >
+                    <span>{fav.name}</span>
+                    <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>{fav.kind}</span>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </section>

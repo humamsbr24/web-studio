@@ -14,6 +14,7 @@ import {
   Grid,
   List,
   Play,
+  Star,
   Table2,
   Trash2,
   Upload
@@ -22,6 +23,7 @@ import { formatBytes } from '../../platform/PlatformAdapter';
 import { classifyFile } from '../../security/SecurityLayer';
 import { tr } from '../../services/i18n';
 import type { Language, ProjectMeta, ViewMode, VirtualFileEntry } from '../../types/studio';
+import { useDialog } from '../components/DialogProvider';
 
 interface FileManagerViewProps {
   lang: Language;
@@ -38,6 +40,8 @@ interface FileManagerViewProps {
   onExportZip: () => void;
   onExportSingle: (entry: VirtualFileEntry) => void;
   onRunProject: () => void;
+  favoriteIds?: Set<string>;
+  onToggleFavoriteFile?: (entry: VirtualFileEntry) => void;
 }
 
 type SortKey = 'name' | 'size' | 'date' | 'type';
@@ -56,8 +60,11 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
   onUploadFiles,
   onExportZip,
   onExportSingle,
-  onRunProject
+  onRunProject,
+  favoriteIds,
+  onToggleFavoriteFile
 }) => {
+  const { promptDialog, confirmDialog } = useDialog();
   const [cwd, setCwd] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [sortBy, setSortBy] = useState<SortKey>('name');
@@ -175,8 +182,8 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           <button
             type="button"
             className="ws-btn primary"
-            onClick={() => {
-              const name = window.prompt(tr(lang, 'fileNamePrompt'));
+            onClick={async () => {
+              const name = await promptDialog(tr(lang, 'fileNamePrompt'), '', 'index.html');
               if (name) onCreateFile(cwd ? `${cwd}/${name}` : name);
             }}
           >
@@ -186,8 +193,8 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
           <button
             type="button"
             className="ws-btn"
-            onClick={() => {
-              const name = window.prompt(tr(lang, 'folderNamePrompt'));
+            onClick={async () => {
+              const name = await promptDialog(tr(lang, 'folderNamePrompt'), '', 'src');
               if (name) onCreateFolder(cwd ? `${cwd}/${name}` : name);
             }}
           >
@@ -219,8 +226,9 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
             <button
               type="button"
               className="ws-btn danger"
-              onClick={() => {
-                if (window.confirm(tr(lang, 'confirmDelete'))) {
+              onClick={async () => {
+                const ok = await confirmDialog(tr(lang, 'confirmDelete'), `${selected.size} ${lang === 'ar' ? 'عناصر' : 'items'}`, true);
+                if (ok) {
                   onDeleteEntries(Array.from(selected));
                   setSelected(new Set());
                 }
@@ -453,6 +461,21 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                   )}
                   <td style={{ padding: '8px 6px', textAlign: 'end' }}>
                     <div style={{ display: 'inline-flex', gap: 4 }}>
+                      {!item.isDir && onToggleFavoriteFile && (
+                        <button
+                          type="button"
+                          className="ws-icon-btn"
+                          style={{
+                            width: 30,
+                            height: 30,
+                            color: favoriteIds?.has(`file:${project.id}:${item.path}`) ? 'var(--warning)' : 'var(--fg-muted)'
+                          }}
+                          onClick={() => onToggleFavoriteFile(item)}
+                          title={tr(lang, 'favorites')}
+                        >
+                          <Star size={13} />
+                        </button>
+                      )}
                       {!item.isDir && (
                         <>
                           <button type="button" className="ws-icon-btn" style={{ width: 30, height: 30 }} onClick={() => onCopyEntry(item)} title={tr(lang, 'copy')}>
@@ -470,8 +493,9 @@ export const FileManagerView: React.FC<FileManagerViewProps> = ({
                         type="button"
                         className="ws-icon-btn"
                         style={{ width: 30, height: 30, color: 'var(--danger)' }}
-                        onClick={() => {
-                          if (window.confirm(tr(lang, 'confirmDelete'))) onDeleteEntries([item.path]);
+                        onClick={async () => {
+                          const ok = await confirmDialog(tr(lang, 'confirmDelete'), item.name, true);
+                          if (ok) onDeleteEntries([item.path]);
                         }}
                         title={tr(lang, 'delete')}
                       >

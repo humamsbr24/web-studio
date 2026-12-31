@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Maximize2, Minimize2, Monitor, Play, RefreshCw, Smartphone, Terminal, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  Copy,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Play,
+  RefreshCw,
+  Smartphone,
+  Tablet,
+  Terminal,
+  Trash2
+} from 'lucide-react';
 import { buildWebRuntime } from '../../runtime/WebRuntimeEngine';
 import { RUNTIME_IFRAME_SANDBOX } from '../../security/SecurityLayer';
 import { tr } from '../../services/i18n';
@@ -22,9 +34,10 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
   const [activeEntry, setActiveEntry] = useState<string>('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [deviceMode, setDeviceMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [deviceMode, setDeviceMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [fullscreen, setFullscreen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [logFilter, setLogFilter] = useState<'all' | 'log' | 'warn' | 'error'>('all');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [evalInput, setEvalInput] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
@@ -67,7 +80,11 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (!e.data?.wsRuntime || e.source !== iframeRef.current?.contentWindow) return;
-      setLogs((prev) => [...prev.slice(-300), { type: e.data.type, msg: e.data.msg, ts: Date.now() }]);
+      const entry = { type: e.data.type, msg: String(e.data.msg), ts: Date.now() };
+      setLogs((prev) => [...prev.slice(-300), entry]);
+      if (entry.type === 'error') {
+        setConsoleOpen(true);
+      }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -96,7 +113,8 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
         display: 'flex',
         flexDirection: 'column',
         gap: 10,
-        height: fullscreen ? '100dvh' : '100%',
+        height: fullscreen ? '100vh' : '100%',
+        maxHeight: fullscreen ? '100dvh' : undefined,
         position: fullscreen ? 'fixed' : 'relative',
         inset: fullscreen ? 0 : undefined,
         zIndex: fullscreen ? 60 : undefined,
@@ -134,6 +152,14 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
           >
             <Monitor size={14} />
             {tr(lang, 'desktopView')}
+          </button>
+          <button
+            type="button"
+            className={`ws-btn ${deviceMode === 'tablet' ? 'secondary' : ''}`}
+            onClick={() => setDeviceMode('tablet')}
+            title={lang === 'ar' ? 'عرض التابلت' : 'Tablet View'}
+          >
+            <Tablet size={14} />
           </button>
           <button
             type="button"
@@ -192,7 +218,7 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
             borderRadius: 14,
             border: '1px solid var(--border)',
             overflow: 'hidden',
-            padding: deviceMode === 'mobile' ? 14 : 0
+            padding: deviceMode === 'desktop' ? 0 : 14
           }}
         >
           <iframe
@@ -201,10 +227,11 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
             sandbox={RUNTIME_IFRAME_SANDBOX}
             srcDoc={srcDoc}
             style={{
-              width: deviceMode === 'mobile' ? 390 : '100%',
+              width: deviceMode === 'mobile' ? 390 : deviceMode === 'tablet' ? 768 : '100%',
+              maxWidth: '100%',
               height: '100%',
-              border: deviceMode === 'mobile' ? '1px solid var(--border-strong)' : 0,
-              borderRadius: deviceMode === 'mobile' ? 20 : 0,
+              border: deviceMode === 'desktop' ? 0 : '1px solid var(--border-strong)',
+              borderRadius: deviceMode === 'desktop' ? 0 : 20,
               background: '#ffffff'
             }}
           />
@@ -212,26 +239,60 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
       )}
 
       {consoleOpen && (
-        <div className="ws-card" style={{ height: 220, display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: 13 }}>{tr(lang, 'console')}</strong>
-            <button type="button" className="ws-btn" style={{ height: 28 }} onClick={() => setLogs([])}>
-              <Trash2 size={13} />
-              {lang === 'ar' ? 'مسح' : 'Clear'}
-            </button>
-          </div>
-          <div className="mono" style={{ flex: 1, overflowY: 'auto', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {logs.map((l, idx) => (
-              <div
-                key={idx}
-                style={{
-                  color: l.type === 'error' ? 'var(--danger)' : l.type === 'warn' ? 'var(--warning)' : 'var(--fg)',
-                  whiteSpace: 'pre-wrap'
+        <div className="ws-card" style={{ height: 240, display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <strong style={{ fontSize: 13 }}>{tr(lang, 'console')}</strong>
+              {(['all', 'log', 'warn', 'error'] as const).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  className={`ws-btn ${logFilter === lvl ? 'secondary' : ''}`}
+                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                  onClick={() => setLogFilter(lvl)}
+                >
+                  {lvl.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="ws-btn"
+                style={{ height: 28 }}
+                onClick={() => {
+                  const text = logs.map((l) => `[${l.type}] ${l.msg}`).join('\n');
+                  navigator.clipboard?.writeText(text).catch(() => {});
                 }}
               >
-                {l.msg}
-              </div>
-            ))}
+                <Copy size={13} />
+              </button>
+              <button type="button" className="ws-btn" style={{ height: 28 }} onClick={() => setLogs([])}>
+                <Trash2 size={13} />
+                {lang === 'ar' ? 'مسح' : 'Clear'}
+              </button>
+            </div>
+          </div>
+          <div className="mono" style={{ flex: 1, overflowY: 'auto', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {logs
+              .filter((l) =>
+                logFilter === 'all'
+                  ? true
+                  : logFilter === 'log'
+                    ? l.type === 'log' || l.type === 'info' || l.type === 'debug' || l.type === 'in'
+                    : l.type === logFilter
+              )
+              .map((l, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    color: l.type === 'error' ? 'var(--danger)' : l.type === 'warn' ? 'var(--warning)' : 'var(--fg)',
+                    whiteSpace: 'pre-wrap'
+                  }}
+                >
+                  {l.msg}
+                </div>
+              ))}
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
             <input

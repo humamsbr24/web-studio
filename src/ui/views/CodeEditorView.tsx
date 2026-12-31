@@ -11,7 +11,7 @@ import { xml } from '@codemirror/lang-xml';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { openSearchPanel } from '@codemirror/search';
 import { undo, redo } from '@codemirror/commands';
-import { Minus, Play, Plus, Redo2, Search, Undo2, X } from 'lucide-react';
+import { Minus, Play, Plus, Redo2, Search, Undo2, Wand2, X } from 'lucide-react';
 import { getExtension } from '../../security/SecurityLayer';
 import { tr } from '../../services/i18n';
 import type { Language, ThemeMode } from '../../types/studio';
@@ -124,15 +124,66 @@ export const CodeEditorView: React.FC<CodeEditorViewProps> = ({
     };
   }, [activeTab, theme, fontSize]);
 
-  // Sync external content changes only when switching tabs (handled above) or resetting
+  // Sync external content changes cleanly without resetting editor unnecessarily
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !activeTab) return;
     const cur = view.state.doc.toString();
-    if (cur !== content && activeTab) {
-      // Only sync if doc length differs significantly from external load
+    if (cur !== content) {
+      view.dispatch({
+        changes: { from: 0, to: cur.length, insert: content }
+      });
     }
   }, [content, activeTab]);
+
+  const handleFormat = () => {
+    const view = viewRef.current;
+    if (!view || !activeTab) return;
+    const raw = view.state.doc.toString();
+    const ext = activeTab.split('.').pop()?.toLowerCase() || '';
+    let formatted = raw;
+
+    try {
+      if (ext === 'json') {
+        formatted = JSON.stringify(JSON.parse(raw), null, 2);
+      } else if (ext === 'html' || ext === 'htm' || ext === 'xml' || ext === 'svg') {
+        const lines = raw.replace(/>\s*</g, '>\n<').split('\n');
+        let indent = 0;
+        formatted = lines
+          .map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return '';
+            if (/^<\//.test(trimmed)) indent = Math.max(0, indent - 1);
+            const out = '  '.repeat(indent) + trimmed;
+            if (/^<[^/!?][^>]*[^/]>$/.test(trimmed) && !/<\/[^>]+>$/.test(trimmed)) indent++;
+            return out;
+          })
+          .filter(Boolean)
+          .join('\n');
+      } else {
+        // Basic brace/line indentation for CSS, JS, TS, etc.
+        let indent = 0;
+        formatted = raw
+          .split('\n')
+          .map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed) return '';
+            if (/^[}\])]/.test(trimmed)) indent = Math.max(0, indent - 1);
+            const out = '  '.repeat(indent) + trimmed;
+            if (/[{[(]\s*$/.test(trimmed)) indent++;
+            return out;
+          })
+          .join('\n');
+      }
+    } catch {
+      return;
+    }
+
+    if (formatted !== raw) {
+      view.dispatch({ changes: { from: 0, to: raw.length, insert: formatted } });
+      onChangeContent(activeTab, formatted);
+    }
+  };
 
   const adjustFont = (delta: number) => {
     setFontSize((prev) => {
@@ -184,6 +235,14 @@ export const CodeEditorView: React.FC<CodeEditorViewProps> = ({
             title="Search & Replace"
           >
             <Search size={15} />
+          </button>
+          <button
+            type="button"
+            className="ws-icon-btn"
+            onClick={handleFormat}
+            title={lang === 'ar' ? 'تنسيق الكود' : 'Format code'}
+          >
+            <Wand2 size={15} />
           </button>
           <button type="button" className="ws-icon-btn" onClick={() => adjustFont(-1)} title="Smaller font">
             <Minus size={14} />

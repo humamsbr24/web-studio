@@ -49,7 +49,20 @@ export default defineConfig({
     target: ['es2020', 'safari15'],
     outDir: 'dist',
     sourcemap: false,
-    chunkSizeWarningLimit: 1200
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('@codemirror') || id.includes('/codemirror/')) return 'vendor-codemirror';
+          if (id.includes('sql.js')) return 'vendor-sqljs';
+          if (id.includes('fflate')) return 'vendor-fflate';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          if (id.includes('react-dom') || id.includes('/react/') || id.includes('scheduler')) return 'vendor-react';
+          return undefined;
+        }
+      }
+    }
   },
   test: {
     environment: 'jsdom',
