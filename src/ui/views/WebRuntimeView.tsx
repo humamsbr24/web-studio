@@ -2,15 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Copy,
+  Eye,
   Maximize2,
   Minimize2,
-  Monitor,
-  Play,
   RefreshCw,
-  Smartphone,
-  Tablet,
   Terminal,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import { buildWebRuntime } from '../../runtime/WebRuntimeEngine';
 import { RUNTIME_IFRAME_SANDBOX } from '../../security/SecurityLayer';
@@ -21,6 +19,7 @@ interface WebRuntimeViewProps {
   lang: Language;
   project: ProjectMeta | null;
   entryPoint?: string;
+  onChangeEntryPoint?: (entry: string) => void;
 }
 
 interface ConsoleEntry {
@@ -29,18 +28,24 @@ interface ConsoleEntry {
   ts: number;
 }
 
-export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, entryPoint }) => {
+export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({
+  lang,
+  project,
+  entryPoint,
+  onChangeEntryPoint
+}) => {
   const [srcDoc, setSrcDoc] = useState<string>('');
   const [activeEntry, setActiveEntry] = useState<string>('');
+  const [availableEntries, setAvailableEntries] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [deviceMode, setDeviceMode] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [fullscreen, setFullscreen] = useState(false);
-  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [mode, setMode] = useState<'preview' | 'console'>('preview');
   const [logFilter, setLogFilter] = useState<'all' | 'log' | 'warn' | 'error'>('all');
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [evalInput, setEvalInput] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const [dismissedErrBanner, setDismissedErrBanner] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -49,22 +54,28 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
     let cancelled = false;
     if (!project) {
       setSrcDoc('');
+      setAvailableEntries([]);
       return;
     }
 
     setErrorMsg(null);
     setLogs([]);
+    setDismissedErrBanner(false);
     buildWebRuntime(project.id, entryPoint)
       .then((res) => {
         if (cancelled) {
           res.cleanup();
           return;
         }
-        cleanupRef.current?.();
+        const prevCleanup = cleanupRef.current;
         cleanupRef.current = res.cleanup;
         setSrcDoc(res.html);
         setActiveEntry(res.entryPath);
+        setAvailableEntries(res.availableEntries);
         setWarnings(res.warnings);
+        if (prevCleanup) {
+          window.setTimeout(prevCleanup, 500);
+        }
       })
       .catch((err) => {
         if (!cancelled) setErrorMsg((err as Error).message);
@@ -72,8 +83,9 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
 
     return () => {
       cancelled = true;
-      cleanupRef.current?.();
+      const c = cleanupRef.current;
       cleanupRef.current = null;
+      if (c) window.setTimeout(c, 500);
     };
   }, [project, entryPoint, reloadTick]);
 
@@ -83,7 +95,7 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
       const entry = { type: e.data.type, msg: String(e.data.msg), ts: Date.now() };
       setLogs((prev) => [...prev.slice(-300), entry]);
       if (entry.type === 'error') {
-        setConsoleOpen(true);
+        setDismissedErrBanner(false);
       }
     };
     window.addEventListener('message', onMessage);
@@ -92,13 +104,14 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
 
   if (!project) {
     return (
-      <div className="ws-card" style={{ textAlign: 'center', padding: 40 }}>
-        <p style={{ color: 'var(--fg-muted)', margin: 0 }}>{tr(lang, 'noProjects')}</p>
+      <div className="ws-card" style={{ textAlign: 'center', padding: 32, color: 'var(--fg-muted)' }}>
+        {tr(lang, 'noProjects')}
       </div>
     );
   }
 
   const errCount = logs.filter((l) => l.type === 'error').length;
+  const lastErr = [...logs].reverse().find((l) => l.type === 'error');
 
   const runEval = () => {
     if (!evalInput.trim() || !iframeRef.current?.contentWindow) return;
@@ -112,76 +125,98 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 10,
-        height: fullscreen ? '100vh' : '100%',
-        maxHeight: fullscreen ? '100dvh' : undefined,
-        position: fullscreen ? 'fixed' : 'relative',
+        gap: 8,
+        height: fullscreen ? '100dvh' : '100%',
+        position: fullscreen ? 'absolute' : 'relative',
         inset: fullscreen ? 0 : undefined,
         zIndex: fullscreen ? 60 : undefined,
         background: fullscreen ? 'var(--bg)' : undefined,
-        padding: fullscreen ? 10 : 0
+        padding: fullscreen ? 'calc(10px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom))' : 0
       }}
     >
-      {/* Runtime Toolbar */}
-      <div
-        className="ws-card"
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          padding: '8px 12px'
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Play size={16} color="var(--primary)" />
-          <strong style={{ fontSize: 13.5 }}>{project.name}</strong>
-          {activeEntry && <span className="ws-badge mono">{activeEntry}</span>}
-        </div>
+      {/* Sleek iOS Browser-Style Runner Bar */}
+      <div className="ws-runner-bar">
+        <span
+          className={`ws-status-dot ${errCount > 0 || errorMsg ? 'error' : warnings.length > 0 ? 'warn' : ''}`}
+          aria-hidden="true"
+        />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button type="button" className="ws-btn" onClick={() => setReloadTick((t) => t + 1)}>
-            <RefreshCw size={14} />
-            {tr(lang, 'reload')}
-          </button>
-          <button
-            type="button"
-            className={`ws-btn ${deviceMode === 'desktop' ? 'secondary' : ''}`}
-            onClick={() => setDeviceMode('desktop')}
+        {availableEntries.length > 0 ? (
+          <select
+            value={activeEntry}
+            onChange={(e) => {
+              onChangeEntryPoint?.(e.target.value);
+              setReloadTick((t) => t + 1);
+            }}
+            aria-label="Entry file"
+            className="ws-select mono"
+            style={{ flex: 1, minWidth: 0, height: 34, border: 0, background: 'transparent', padding: '0 4px' }}
           >
-            <Monitor size={14} />
-            {tr(lang, 'desktopView')}
-          </button>
-          <button
-            type="button"
-            className={`ws-btn ${deviceMode === 'tablet' ? 'secondary' : ''}`}
-            onClick={() => setDeviceMode('tablet')}
-            title={lang === 'ar' ? 'عرض التابلت' : 'Tablet View'}
-          >
-            <Tablet size={14} />
-          </button>
-          <button
-            type="button"
-            className={`ws-btn ${deviceMode === 'mobile' ? 'secondary' : ''}`}
-            onClick={() => setDeviceMode('mobile')}
-          >
-            <Smartphone size={14} />
-            {tr(lang, 'mobileView')}
-          </button>
-          <button
-            type="button"
-            className={`ws-btn ${consoleOpen ? 'primary' : ''}`}
-            onClick={() => setConsoleOpen((o) => !o)}
-          >
-            <Terminal size={14} />
-            {tr(lang, 'console')}
-            {errCount > 0 && <span style={{ color: 'var(--danger)', fontWeight: 800 }}>({errCount})</span>}
-          </button>
-          <button type="button" className="ws-icon-btn" onClick={() => setFullscreen((f) => !f)} title={tr(lang, 'fullscreen')}>
-            {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-        </div>
+            {availableEntries.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <strong style={{ flex: 1, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {project.name}
+          </strong>
+        )}
+
+        <button
+          type="button"
+          className="ws-icon-btn ghost"
+          style={{ minWidth: 36, minHeight: 36 }}
+          onClick={() => setReloadTick((t) => t + 1)}
+          title={tr(lang, 'reload')}
+        >
+          <RefreshCw size={15} />
+        </button>
+
+        <button
+          type="button"
+          className="ws-icon-btn ghost"
+          style={{ minWidth: 36, minHeight: 36 }}
+          onClick={() => setFullscreen((f) => !f)}
+          title={tr(lang, 'fullscreen')}
+        >
+          {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </div>
+
+      {/* Segmented Preview / Console Switcher */}
+      <div className="ws-segmented">
+        <button
+          type="button"
+          className={`ws-seg-btn ${mode === 'preview' ? 'active' : ''}`}
+          onClick={() => setMode('preview')}
+        >
+          <Eye size={14} />
+          <span>{tr(lang, 'preview')}</span>
+        </button>
+        <button
+          type="button"
+          className={`ws-seg-btn ${mode === 'console' ? 'active' : ''}`}
+          onClick={() => setMode('console')}
+        >
+          <Terminal size={14} />
+          <span>{tr(lang, 'console')}</span>
+          {logs.length > 0 && (
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                padding: '1px 5px',
+                borderRadius: 6,
+                background: errCount > 0 ? 'var(--danger-soft)' : 'var(--primary-soft)',
+                color: errCount > 0 ? 'var(--danger)' : 'var(--primary)'
+              }}
+            >
+              {logs.length}
+            </span>
+          )}
+        </button>
       </div>
 
       {warnings.length > 0 && (
@@ -190,110 +225,199 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            padding: '8px 12px',
+            padding: '7px 10px',
             borderRadius: 10,
             background: 'var(--warning-soft)',
             color: 'var(--warning)',
-            fontSize: 12.5
+            fontSize: 12
           }}
         >
-          <AlertTriangle size={15} />
+          <AlertTriangle size={14} style={{ flexShrink: 0 }} />
           <span>{warnings.join(' · ')}</span>
         </div>
       )}
 
-      {errorMsg ? (
-        <div className="ws-card" style={{ color: 'var(--danger)' }}>
-          {errorMsg}
-        </div>
-      ) : (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 260,
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'stretch',
-            background: '#05070a',
-            borderRadius: 14,
-            border: '1px solid var(--border)',
-            overflow: 'hidden',
-            padding: deviceMode === 'desktop' ? 0 : 14
-          }}
-        >
+      {/* Preview Stage (kept mounted when switching tabs so app state stays alive!) */}
+      <div
+        className="ws-preview-stage"
+        style={{ display: mode === 'preview' ? 'flex' : 'none' }}
+      >
+        {errorMsg ? (
+          <div style={{ margin: 'auto', padding: 20, textAlign: 'center', color: 'var(--danger)', fontSize: 13.5 }}>
+            {errorMsg}
+          </div>
+        ) : srcDoc ? (
           <iframe
             ref={iframeRef}
-            title="Web Studio Isolated Runtime"
+            title="Web Studio iPhone Runtime"
             sandbox={RUNTIME_IFRAME_SANDBOX}
             srcDoc={srcDoc}
-            style={{
-              width: deviceMode === 'mobile' ? 390 : deviceMode === 'tablet' ? 768 : '100%',
-              maxWidth: '100%',
-              height: '100%',
-              border: deviceMode === 'desktop' ? 0 : '1px solid var(--border-strong)',
-              borderRadius: deviceMode === 'desktop' ? 0 : 20,
-              background: '#ffffff'
-            }}
+            className="ws-preview-frame"
           />
-        </div>
-      )}
+        ) : (
+          <div style={{ margin: 'auto', color: 'var(--fg-muted)', fontSize: 13 }}>
+            {lang === 'ar' ? 'جارٍ تحضير بيئة التشغيل...' : 'Preparing runtime...'}
+          </div>
+        )}
 
-      {consoleOpen && (
-        <div className="ws-card" style={{ height: 240, display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <strong style={{ fontSize: 13 }}>{tr(lang, 'console')}</strong>
+        {lastErr && !dismissedErrBanner && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '8px 10px',
+              background: 'rgba(15, 23, 42, 0.94)',
+              borderTop: '1px solid var(--danger)',
+              color: '#FCA5A5',
+              fontSize: 12
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setMode('console')}
+              className="mono"
+              style={{
+                flex: 1,
+                border: 0,
+                background: 'transparent',
+                color: 'inherit',
+                textAlign: 'start',
+                cursor: 'pointer',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                fontSize: 11.5
+              }}
+            >
+              {lastErr.msg}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedErrBanner(true)}
+              style={{ border: 0, background: 'transparent', cursor: 'pointer', display: 'grid', padding: 2 }}
+            >
+              <X size={14} color="#FCA5A5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Full-Height Console Panel */}
+      {mode === 'console' && (
+        <div
+          className="ws-card"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: 10
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div className="ws-segmented" style={{ flex: 1 }}>
               {(['all', 'log', 'warn', 'error'] as const).map((lvl) => (
                 <button
                   key={lvl}
                   type="button"
-                  className={`ws-btn ${logFilter === lvl ? 'secondary' : ''}`}
-                  style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                  className={`ws-seg-btn ${logFilter === lvl ? 'active' : ''}`}
+                  style={{ minHeight: 28, fontSize: 11, padding: '0 6px' }}
                   onClick={() => setLogFilter(lvl)}
                 >
                   {lvl.toUpperCase()}
                 </button>
               ))}
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 4 }}>
               <button
                 type="button"
-                className="ws-btn"
-                style={{ height: 28 }}
+                className="ws-icon-btn"
+                style={{ minWidth: 34, minHeight: 34 }}
                 onClick={() => {
                   const text = logs.map((l) => `[${l.type}] ${l.msg}`).join('\n');
                   navigator.clipboard?.writeText(text).catch(() => {});
                 }}
+                title={tr(lang, 'copy')}
               >
-                <Copy size={13} />
+                <Copy size={14} />
               </button>
-              <button type="button" className="ws-btn" style={{ height: 28 }} onClick={() => setLogs([])}>
-                <Trash2 size={13} />
-                {lang === 'ar' ? 'مسح' : 'Clear'}
+              <button
+                type="button"
+                className="ws-icon-btn"
+                style={{ minWidth: 34, minHeight: 34, color: 'var(--danger)' }}
+                onClick={() => setLogs([])}
+                title={tr(lang, 'clearQueue')}
+              >
+                <Trash2 size={14} />
               </button>
             </div>
           </div>
-          <div className="mono" style={{ flex: 1, overflowY: 'auto', fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {logs
-              .filter((l) =>
-                logFilter === 'all'
-                  ? true
-                  : logFilter === 'log'
-                    ? l.type === 'log' || l.type === 'info' || l.type === 'debug' || l.type === 'in'
-                    : l.type === logFilter
-              )
-              .map((l, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    color: l.type === 'error' ? 'var(--danger)' : l.type === 'warn' ? 'var(--warning)' : 'var(--fg)',
-                    whiteSpace: 'pre-wrap'
-                  }}
-                >
-                  {l.msg}
-                </div>
-              ))}
+
+          <div
+            className="mono"
+            dir="ltr"
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              fontSize: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 5,
+              padding: 8,
+              borderRadius: 10,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border)'
+            }}
+          >
+            {logs.length === 0 ? (
+              <div style={{ margin: 'auto', color: 'var(--fg-muted)', fontSize: 12 }}>
+                {lang === 'ar' ? 'لا توجد مخرجات حتى الآن' : 'No console output yet'}
+              </div>
+            ) : (
+              logs
+                .filter((l) =>
+                  logFilter === 'all'
+                    ? true
+                    : logFilter === 'log'
+                      ? l.type === 'log' || l.type === 'info' || l.type === 'debug' || l.type === 'in'
+                      : l.type === logFilter
+                )
+                .map((l, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: 7,
+                      borderInlineStart: `3px solid ${
+                        l.type === 'error'
+                          ? 'var(--danger)'
+                          : l.type === 'warn'
+                            ? 'var(--warning)'
+                            : l.type === 'in'
+                              ? 'var(--secondary)'
+                              : 'var(--primary)'
+                      }`,
+                      background:
+                        l.type === 'error'
+                          ? 'var(--danger-soft)'
+                          : l.type === 'warn'
+                            ? 'var(--warning-soft)'
+                            : 'rgba(255,255,255,0.025)',
+                      color: l.type === 'error' ? 'var(--danger)' : l.type === 'warn' ? 'var(--warning)' : 'var(--fg)',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word'
+                    }}
+                  >
+                    {l.msg}
+                  </div>
+                ))
+            )}
           </div>
+
           <div style={{ display: 'flex', gap: 6 }}>
             <input
               dir="ltr"
@@ -304,14 +428,15 @@ export const WebRuntimeView: React.FC<WebRuntimeViewProps> = ({ lang, project, e
               placeholder="JS ›"
               style={{
                 flex: 1,
-                height: 34,
+                height: 40,
                 padding: '0 10px',
-                borderRadius: 8,
+                borderRadius: 10,
                 border: '1px solid var(--border)',
-                background: 'var(--bg)'
+                background: 'var(--bg-elevated)',
+                fontSize: 16
               }}
             />
-            <button type="button" className="ws-btn primary" style={{ height: 34 }} onClick={runEval}>
+            <button type="button" className="ws-btn primary sm" style={{ minHeight: 40 }} onClick={runEval}>
               {tr(lang, 'run')}
             </button>
           </div>

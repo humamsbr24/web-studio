@@ -1,4 +1,4 @@
-import type { DeviceClass, PlatformKind } from '../types/studio';
+import type { PlatformKind } from '../types/studio';
 
 export function getPlatformKind(): PlatformKind {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window ? 'tauri' : 'pwa';
@@ -6,20 +6,16 @@ export function getPlatformKind(): PlatformKind {
 
 export function isIOSDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-}
-
-export function getDeviceClass(): DeviceClass {
-  if (typeof window === 'undefined') return 'desktop';
-  const w = window.innerWidth;
-  if (w < 768) return 'mobile';
-  if (w < 1024) return 'tablet';
-  return 'desktop';
+  return (
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
 }
 
 export async function saveBlobToDevice(blob: Blob, fileName: string): Promise<void> {
   const file = new File([blob], fileName, { type: blob.type || 'application/octet-stream' });
-  const canShare = typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [file] });
+  const canShare =
+    typeof navigator !== 'undefined' && !!navigator.canShare && navigator.canShare({ files: [file] });
 
   if (isIOSDevice() && canShare) {
     try {

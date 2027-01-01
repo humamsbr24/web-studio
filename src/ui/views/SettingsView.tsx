@@ -13,7 +13,7 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   onRequestPersist: () => void;
   onExportBackup: () => void;
-  onRestoreBackup: (file: File) => void;
+  onRestoreBackup: (files: FileList) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -27,85 +27,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onRestoreBackup
 }) => {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 820, margin: '0 auto' }}>
-      <section className="ws-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <strong style={{ fontSize: 16 }}>{tr(lang, 'settings')}</strong>
-          <PWAInstallButton lang={lang} />
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <strong style={{ fontSize: 16 }}>{tr(lang, 'settings')}</strong>
+        <PWAInstallButton lang={lang} />
+      </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+      <div className="ws-list-group">
+        <div className="ws-list-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             {theme === 'dark' ? <Moon size={18} /> : <Sun size={18} />}
-            <span>{theme === 'dark' ? tr(lang, 'darkMode') : tr(lang, 'lightMode')}</span>
+            <span style={{ fontSize: 14, fontWeight: 600 }}>
+              {theme === 'dark' ? tr(lang, 'darkMode') : tr(lang, 'lightMode')}
+            </span>
           </div>
-          <button type="button" className="ws-btn" onClick={onToggleTheme}>
+          <button type="button" className="ws-btn sm" onClick={onToggleTheme}>
             {theme === 'dark' ? tr(lang, 'lightMode') : tr(lang, 'darkMode')}
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)' }}>
+        <div className="ws-list-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Globe size={18} />
-            <span>{tr(lang, 'language')}</span>
+            <span style={{ fontSize: 14, fontWeight: 600 }}>{tr(lang, 'language')}</span>
           </div>
-          <button type="button" className="ws-btn" onClick={onToggleLang}>
+          <button type="button" className="ws-btn sm" onClick={onToggleLang}>
             {lang === 'ar' ? tr(lang, 'english') : tr(lang, 'arabic')}
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <HardDrive size={18} color="var(--primary)" />
-            <div>
-              <div>{tr(lang, 'storageUsed')}</div>
-              <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+        <div className="ws-list-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <HardDrive size={18} color="var(--primary)" style={{ flexShrink: 0 }} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{tr(lang, 'storageUsed')}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
                 {storageStats ? `${formatBytes(storageStats.usageBytes)} / ${formatBytes(storageStats.quotaBytes)}` : '—'}
               </div>
             </div>
           </div>
-          <button type="button" className="ws-btn" onClick={onRequestPersist}>
-            <ShieldCheck size={15} />
-            {storageStats?.persisted ? tr(lang, 'persisted') : tr(lang, 'enablePersist')}
+          <button type="button" className="ws-btn sm" onClick={onRequestPersist}>
+            <ShieldCheck size={14} />
+            {storageStats?.persisted ? (lang === 'ar' ? 'مفعّل' : 'Active') : (lang === 'ar' ? 'تفعيل' : 'Enable')}
+          </button>
+        </div>
+      </div>
+
+      <div className="ws-list-group">
+        <div className="ws-list-row">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>{tr(lang, 'backupAll')}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+              {lang === 'ar' ? 'حفظ جميع المشاريع في ملف ZIP واحد' : 'Export all projects as one ZIP'}
+            </div>
+          </div>
+          <button type="button" className="ws-btn primary sm" onClick={onExportBackup}>
+            <Download size={14} />
+            ZIP
           </button>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border)', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <div>{tr(lang, 'backupAll')}</div>
-            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {lang === 'ar' ? 'تصدير جميع المشاريع محلياً كملف ZIP' : 'Export all local projects as a ZIP archive'}
+        <div className="ws-list-row">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 600 }}>{tr(lang, 'restoreBackup')}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+              {lang === 'ar' ? 'استعادة المشاريع فوراً من نسخة ZIP' : 'Restore workspace from a backup ZIP'}
             </div>
           </div>
-          <button type="button" className="ws-btn primary" onClick={onExportBackup}>
-            <Download size={15} />
-            {tr(lang, 'backupAll')}
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', flexWrap: 'wrap', gap: 10 }}>
-          <div>
-            <div>{lang === 'ar' ? 'استعادة نسخة احتياطية (ZIP)' : 'Restore Backup (ZIP)'}</div>
-            <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {lang === 'ar' ? 'استيراد واستعادة المشاريع من أرشيف النسخ الاحتياطي' : 'Import and restore projects from a backup ZIP archive'}
-            </div>
-          </div>
-          <label className="ws-btn secondary" style={{ cursor: 'pointer' }}>
-            <Upload size={15} />
-            {lang === 'ar' ? 'استعادة ZIP' : 'Restore ZIP'}
+          <label className="ws-btn secondary sm" style={{ cursor: 'pointer' }}>
+            <Upload size={14} />
+            {lang === 'ar' ? 'استعادة' : 'Restore'}
             <input
               type="file"
-              accept=".zip"
+              accept=".zip,application/zip,application/x-zip-compressed"
+              multiple
               hidden
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onRestoreBackup(f);
+                const files = e.target.files;
+                if (files && files.length > 0) {
+                  onRestoreBackup(files);
+                }
                 e.target.value = '';
               }}
             />
           </label>
         </div>
-      </section>
+      </div>
     </div>
   );
 };

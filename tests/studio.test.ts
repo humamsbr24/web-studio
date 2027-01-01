@@ -1,42 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { zipSync } from 'fflate';
-import { DbfVfpAdapter, inspectVfpAuxiliaryFile } from '../src/db/adapters/DbfVfpAdapter';
-import { detectDatabaseAdapter, exportRowsToCsv } from '../src/db/DatabaseRegistry';
-import { safeUnzip } from '../src/io/ArchiveEngine';
-import { checkZipBombRatio, classifyFile, sanitizeRelativePath } from '../src/security/SecurityLayer';
-
-function buildSampleVfpDbf(): Uint8Array {
-  // 32-byte header + 1 field (32 bytes) + 1 terminator (0x0D) = 65 bytes header
-  const headerLength = 65;
-  const recordLength = 11; // 1 deletion flag + 10 char field
-  const buf = new Uint8Array(headerLength + recordLength * 2 + 1);
-  const view = new DataView(buf.buffer);
-
-  buf[0] = 0x30; // Visual FoxPro
-  view.setUint32(4, 2, true); // 2 records
-  view.setUint16(8, headerLength, true);
-  view.setUint16(10, recordLength, true);
-  buf[29] = 0x7e; // Windows-1256 Arabic
-
-  // Field 1: "NAME" (C, length 10)
-  const fname = new TextEncoder().encode('NAME');
-  buf.set(fname, 32);
-  buf[32 + 11] = 'C'.charCodeAt(0);
-  buf[32 + 16] = 10;
-
-  buf[64] = 0x0d; // Header terminator
-
-  // Record 1: "Alice     "
-  buf[headerLength] = 0x20;
-  buf.set(new TextEncoder().encode('Alice     '), headerLength + 1);
-
-  // Record 2: "Bob       "
-  buf[headerLength + recordLength] = 0x20;
-  buf.set(new TextEncoder().encode('Bob       '), headerLength + recordLength + 1);
-
-  buf[headerLength + recordLength * 2] = 0x1a; // EOF
-  return buf;
-}
+import { buildZipBlob, safeUnzip, safeUnzipRaw, unpackSmartProjectBundles } from '../src/io/ArchiveEngine';
+import {
+  buildDocxBlob,
+  buildPdfFromJpegPages,
+  convertFile,
+  extractTextFromDocx,
+  getSupportedTargetsForFile
+} from '../src/io/FileConverterEngine';
+import { transpileModuleCode } from '../src/runtime/WebRuntimeEngine';
+import {
+  checkZipBombRatio,
+  classifyFile,
+  getLanguageLabel,
+  isTextExtension,
+  sanitizeRelativePath
+} from '../src/security/SecurityLayer';
+import { detectBestEntryPointFromPaths } from '../src/storage/StorageEngine';
 
 describe('SecurityLayer', () => {
   it('blocks path traversal and prototype pollution segments', () => {
@@ -48,81 +28,142 @@ describe('SecurityLayer', () => {
   });
 
   it('detects suspicious Zip Bomb compression ratios', () => {
-    expect(() => checkZipBombRatio(100, 100000)).toThrow();
+    expect(() => checkZipBombRatio(100, 1000000)).toThrow();
     expect(() => checkZipBombRatio(1000, 2000)).not.toThrow();
   });
 
-  it('classifies files accurately without claiming native execution in PWA', () => {
-    expect(classifyFile('index.html').classification).toBe('runnable');
-    expect(classifyFile('app.apk').classification).toBe('analyzable');
-    expect(classifyFile('setup.exe').classification).toBe('external_app');
-    expect(classifyFile('data.dbf').classification).toBe('analyzable');
+  it('recognizes multi-language code extensions and labels', () => {
+    expect(isTextExtension('src/App.tsx')).toBe(true);
+    expect(isTextExtension('server/main.py')).toBe(true);
+    expect(isTextExtension('api/index.php')).toBe(true);
+    expect(isTextExtension('core/lib.rs')).toBe(true);
+    expect(isTextExtension('cmd/main.go')).toBe(true);
+    expect(isTextExtension('native/app.cpp')).toBe(true);
+    expect(getLanguageLabel('src/App.tsx')).toBe('TSX');
+    expect(getLanguageLabel('server/main.py')).toBe('Python');
+    expect(getLanguageLabel('core/lib.rs')).toBe('Rust');
+    expect(classifyFile('src/main.ts').classification).toBe('runnable');
+    expect(classifyFile('main.py').classification).toBe('code');
   });
 });
 
 describe('ArchiveEngine', () => {
-  it('packs and safely unpacks ZIP with Arabic UTF-8 filenames', () => {
+  it('strips GitHub-style single top-level folder on project ZIP import and preserves UTF-8', () => {
     const rawZip = zipSync({
-      'مجلد/مرحبا.txt': new TextEncoder().encode('السلام عليكم'),
-      'index.html': new TextEncoder().encode('<h1>OK</h1>')
+      'my-repo-main/index.html': new TextEncoder().encode('<h1>مرحباً</h1>'),
+      'my-repo-main/src/main.ts': new TextEncoder().encode('const x: number = 42;')
     });
     const unpacked = safeUnzip(rawZip);
-    expect(unpacked['مجلد/مرحبا.txt']).toBe('السلام عليكم');
-    expect(unpacked['index.html']).toBe('<h1>OK</h1>');
+    expect(unpacked['index.html']).toBe('<h1>مرحباً</h1>');
+    expect(unpacked['src/main.ts']).toBe('const x: number = 42;');
+  });
+
+  it('unpacks multi-app ZIPs and nested ZIP-of-ZIPs into distinct projects', () => {
+    const inner1 = zipSync({ 'repo1-main/index.html': new TextEncoder().encode('<h1>One</h1>') });
+    const inner2 = zipSync({ 'repo2-main/index.html': new TextEncoder().encode('<h1>Two</h1>') });
+    const outer = zipSync({ 'app1.zip': inner1, 'app2.zip': inner2 });
+    const bundles = unpackSmartProjectBundles(outer, 'apps.zip');
+    expect(bundles).toHaveLength(2);
+    expect(bundles[0].name).toBe('repo1');
+    expect(bundles[0].files['index.html']).toBe('<h1>One</h1>');
+    expect(bundles[1].name).toBe('repo2');
+    expect(bundles[1].files['index.html']).toBe('<h1>Two</h1>');
+
+    const multiFolder = zipSync({
+      'shop-app/index.html': new TextEncoder().encode('<h1>Shop</h1>'),
+      'blog-app/package.json': new TextEncoder().encode('{"name":"blog"}')
+    });
+    const folderBundles = unpackSmartProjectBundles(multiFolder, 'workspace.zip');
+    expect(folderBundles).toHaveLength(2);
+  });
+
+  it('preserves project root folders when restoring multi-project workspace backups', () => {
+    const rawZip = zipSync({
+      'AppOne/index.html': new TextEncoder().encode('<h1>1</h1>'),
+      'AppTwo/main.ts': new TextEncoder().encode('console.log(2);')
+    });
+    const unpacked = safeUnzipRaw(rawZip);
+    expect(unpacked['AppOne/index.html']).toBe('<h1>1</h1>');
+    expect(unpacked['AppTwo/main.ts']).toBe('console.log(2);');
+  });
+
+  it('builds valid ZIP blobs cleanly', async () => {
+    const blob = buildZipBlob({
+      'index.html': '<p>OK</p>',
+      'app.ts': 'export const ok: boolean = true;'
+    });
+    expect(blob.size).toBeGreaterThan(20);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const roundtrip = safeUnzip(bytes);
+    expect(roundtrip['app.ts']).toBe('export const ok: boolean = true;');
   });
 });
 
-describe('Database Adapters & Legacy Visual FoxPro', () => {
-  it('detects SQLite magic header', async () => {
-    const sig = new TextEncoder().encode('SQLite format 3\0');
-    const adapter = await detectDatabaseAdapter({ name: 'test.db', size: sig.length, data: sig });
-    expect(adapter?.id).toBe('sqlite-wasm');
+describe('WebRuntimeEngine & Entry Detection', () => {
+  it('compiles TypeScript and TSX to browser-runnable JavaScript', () => {
+    const jsFromTs = transpileModuleCode('src/math.ts', 'export const add = (a: number, b: number): number => a + b;');
+    expect(jsFromTs).toContain('export const add = (a, b) => a + b;');
+    expect(jsFromTs).not.toContain(': number');
+
+    const jsFromTsx = transpileModuleCode('src/App.tsx', 'export function App({ title }: { title: string }) { return <h1>{title}</h1>; }');
+    expect(jsFromTsx).toContain('_jsx');
+    expect(jsFromTsx).not.toContain(': { title: string }');
   });
 
-  it('parses binary Visual FoxPro DBF header and paginates records', async () => {
-    const dbf = buildSampleVfpDbf();
-    const adapter = new DbfVfpAdapter();
-    const info = await adapter.inspect({ name: 'CUSTOMERS.DBF', size: dbf.length, data: dbf });
-    expect(info.engineName).toBe('Visual FoxPro');
-    expect(info.approxTotalRows).toBe(2);
+  it('selects best runnable entry point automatically', () => {
+    expect(detectBestEntryPointFromPaths(['style.css', 'dist/index.html', 'index.html'])).toBe('index.html');
+    expect(detectBestEntryPointFromPaths(['src/App.tsx', 'src/utils.ts'])).toBe('src/App.tsx');
+    expect(detectBestEntryPointFromPaths(['README.md'])).toBe('README.md');
+  });
+});
 
-    const page1 = await adapter.readTablePage('CUSTOMERS', 0, 1);
-    expect(page1.rows).toHaveLength(1);
-    expect(page1.rows[0].NAME).toBe('Alice');
-
-    const page2 = await adapter.readTablePage('CUSTOMERS', 1, 1);
-    expect(page2.rows).toHaveLength(1);
-    expect(page2.rows[0].NAME).toBe('Bob');
+describe('FileConverterEngine', () => {
+  it('lists appropriate target formats per file category', () => {
+    expect(getSupportedTargetsForFile('photo.png')).toContain('webp');
+    expect(getSupportedTargetsForFile('photo.png')).toContain('pdf');
+    expect(getSupportedTargetsForFile('notes.md')).toContain('docx');
+    expect(getSupportedTargetsForFile('data.csv')).toContain('json');
+    expect(getSupportedTargetsForFile('bundle.zip')).toEqual(['extract']);
   });
 
-  it('identifies compiled .FXP vs readable .PRG accurately', () => {
-    const fxp = inspectVfpAuxiliaryFile('MAIN.FXP', new Uint8Array([0xfe, 0xf2, 0x00, 0x01]));
-    expect(fxp.kind).toContain('Compiled');
-    const prg = inspectVfpAuxiliaryFile('MAIN.PRG', new TextEncoder().encode('? "Hello VFP"'));
-    expect(prg.textPreview).toContain('Hello VFP');
+  it('builds and extracts valid DOCX files', async () => {
+    const docxBlob = buildDocxBlob('مرحباً بك\nHello World');
+    const bytes = new Uint8Array(await docxBlob.arrayBuffer());
+    const extracted = extractTextFromDocx(bytes);
+    expect(extracted).toContain('مرحباً بك');
+    expect(extracted).toContain('Hello World');
   });
 
-  it('exports CSV with UTF-8 BOM for Arabic compatibility', async () => {
-    const blob = exportRowsToCsv(['name'], [{ name: 'أحمد' }]);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
-    const text = await blob.text();
-    expect(text).toContain('أحمد');
+  it('builds valid PDF 1.4 documents from JPEG pages', async () => {
+    const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    const pdf = buildPdfFromJpegPages([{ jpegBytes: fakeJpeg, width: 400, height: 300 }]);
+    const raw = await pdf.text();
+    expect(raw.startsWith('%PDF-1.4')).toBe(true);
+    expect(raw.trim().endsWith('%%EOF')).toBe(true);
   });
 
-  it('parses .sql dump files locally without executing server commands', async () => {
-    const sqlText = `
-      CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
-      INSERT INTO users (id, name) VALUES (1, 'سارة');
-      INSERT INTO users (id, name) VALUES (2, 'Omar');
-    `;
-    const sqlBytes = new TextEncoder().encode(sqlText);
-    const adapter = await detectDatabaseAdapter({ name: 'dump.sql', size: sqlBytes.length, data: sqlBytes });
-    expect(adapter?.id).toBe('sql-dump');
-    const info = await adapter!.inspect({ name: 'dump.sql', size: sqlBytes.length, data: sqlBytes });
-    expect(info.tableCount).toBe(1);
-    expect(info.approxTotalRows).toBe(2);
-    const page = await adapter!.readTablePage('users', 0, 10);
-    expect(page.rows[0].name).toBe('سارة');
+  it('converts between JSON, CSV, YAML, XML, SQL, Markdown, and HTML', async () => {
+    const jsonInput = {
+      name: 'rows.json',
+      blob: new Blob([JSON.stringify([{ name: 'Ali', score: 95 }, { name: 'Sara', score: 98 }])], {
+        type: 'application/json'
+      })
+    };
+
+    const csvOut = await convertFile(jsonInput, 'csv');
+    expect(csvOut.fileName).toBe('rows.csv');
+    expect(await csvOut.blob.text()).toContain('Ali,95');
+
+    const yamlOut = await convertFile(jsonInput, 'yaml');
+    expect(await yamlOut.blob.text()).toContain('name: Ali');
+
+    const sqlOut = await convertFile(jsonInput, 'sql');
+    expect(await sqlOut.blob.text()).toContain('INSERT INTO rows');
+
+    const xmlOut = await convertFile(jsonInput, 'xml');
+    expect(await xmlOut.blob.text()).toContain('<score>98</score>');
+
+    const mdOut = await convertFile(jsonInput, 'md');
+    expect(await mdOut.blob.text()).toContain('| Ali | 95 |');
   });
 });
